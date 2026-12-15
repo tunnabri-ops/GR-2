@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GR-2 — agent learning loop</title>
+<style>
+  :root { color-scheme: light dark; --line: #8884; --accent: #2f7d4f; }
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0 auto; max-width: 1080px; padding: 24px 16px 64px; line-height: 1.45; }
+  header h1 { margin: 0; font-size: 28px; letter-spacing: .5px; }
+  header p { margin: 4px 0 20px; opacity: .75; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 24px; }
+  .card { border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+  .card b { display: block; font-size: 24px; }
+  .card span { opacity: .7; font-size: 13px; }
+  section { margin-bottom: 28px; }
+  h2 { font-size: 18px; margin: 0 0 10px; }
+  ul { margin: 0; padding-left: 18px; }
+  li { margin: 6px 0; }
+  .tag { border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; font-size: 12px; }
+  .ok { color: var(--accent); font-weight: 600; }
+  form { display: grid; gap: 8px; max-width: 640px; }
+  input, textarea, select, button { font: inherit; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: inherit; }
+  button { cursor: pointer; border-color: var(--accent); }
+  button:hover { background: #2f7d4f22; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .muted { opacity: .7; font-size: 13px; }
+  pre { overflow: auto; border: 1px solid var(--line); border-radius: 12px; padding: 14px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<header>
+  <h1>GR-2</h1>
+  <p>An agent that grows with you: episodes become lessons, repeated wins become skills, and skills are promoted only after they pass an evaluation.</p>
+</header>
+
+<div class="cards" id="cards"></div>
+
+<section>
+  <h2>Nudges</h2>
+  <ul id="nudges"></ul>
+</section>
+
+<section>
+  <h2>Record an episode</h2>
+  <form id="episode-form">
+    <input name="goal" required placeholder="Goal, e.g. Ship the 1.4 release">
+    <textarea name="steps" rows="3" placeholder="Steps, one per line"></textarea>
+    <div class="row">
+      <select name="outcome">
+        <option value="success">success</option>
+        <option value="partial">partial</option>
+        <option value="failure">failure</option>
+      </select>
+      <input name="tags" placeholder="tags, comma separated" style="flex:1">
+    </div>
+    <input name="feedback" placeholder="Feedback (optional)">
+    <button type="submit">Record episode</button>
+    <span class="muted" id="episode-status"></span>
+  </form>
+</section>
+
+<section>
+  <h2>Patterns ready to draft</h2>
+  <ul id="patterns"></ul>
+</section>
+
+<section>
+  <h2>Skills</h2>
+  <ul id="skills"></ul>
+</section>
+
+<section>
+  <h2>Recall search</h2>
+  <form id="search-form" class="row">
+    <input name="q" placeholder="Search episodes, lessons, skills" style="flex:1">
+    <button type="submit">Search</button>
+  </form>
+  <ul id="results"></ul>
+</section>
+
+<section>
+  <h2>Recent episodes</h2>
+  <ul id="episodes"></ul>
+</section>
+
+<section>
+  <h2>Learned profile</h2>
+  <ul id="profile"></ul>
+</section>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+async function load() {
+  const state = await (await fetch('/api/state')).json();
+  const r = state.report;
+  $('cards').innerHTML = [
+    [r.level, r.points + ' points'],
+    [r.episodes, 'episodes'],
+    [r.successRate == null ? '—' : Math.round(r.successRate * 100) + '%', 'success rate'],
+    [r.lessons, 'lessons (' + r.lessonsReviewed + ' reviewed)'],
+    [r.skillsByStatus.promoted, 'promoted skills'],
+    [r.patternsReady, 'patterns ready'],
+  ].map(([v, label]) => '<div class="card"><b>' + esc(v) + '</b><span>' + esc(label) + '</span></div>').join('');
+
+  $('nudges').innerHTML = state.nudges.length
+    ? state.nudges.map((n) => '<li>' + esc(n.message) + '</li>').join('')
+    : '<li class="muted">Nothing needs attention.</li>';
+
+  const ready = state.patterns.filter((p) => p.draftReady);
+  $('patterns').innerHTML = ready.length ? ready.map((p) =>
+    '<li>' + esc(p.steps.join(' → ')) + ' <span class="tag">' + p.successes + ' wins</span> ' +
+    '<button data-draft="' + esc(p.id) + '">Draft skill</button></li>').join('')
+    : '<li class="muted">No pattern has succeeded twice yet. Record more episodes.</li>';
+
+  $('skills').innerHTML = state.skills.length ? state.skills.map((s) =>
+    '<li><b>' + esc(s.name) + '</b> <span class="tag">' + esc(s.status) + '</span> v' + s.version +
+    (s.lastScore == null ? '' : ' · last score ' + s.lastScore + '/100') +
+    ' <span class="muted">' + esc(s.description) + '</span></li>').join('')
+    : '<li class="muted">No skills drafted yet.</li>';
+
+  $('episodes').innerHTML = state.episodes.length ? state.episodes.map((e) =>
+    '<li><span class="' + (e.outcome === 'success' ? 'ok' : '') + '">' + esc(e.outcome) + '</span> ' +
+    esc(e.goal) + ' ' + e.tags.map((t) => '<span class="tag">' + esc(t) + '</span>').join(' ') + '</li>').join('')
+    : '<li class="muted">No episodes yet. Run <code>gr2 demo</code> or record one above.</li>';
+
+  $('profile').innerHTML = state.profile.length ? state.profile.map((p) =>
+    '<li><b>' + esc(p.key) + '</b>: ' + esc(p.value) + ' <span class="muted">confidence ' + p.effectiveConfidence + '</span></li>').join('')
+    : '<li class="muted">Nothing learned about you yet.</li>';
+
+  document.querySelectorAll('[data-draft]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const res = await fetch('/api/draft', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ patternId: btn.dataset.draft }) });
+      const body = await res.json();
+      if (!res.ok) alert(body.error || 'draft failed');
+      load();
+    });
+  });
+}
+
+$('episode-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const data = new FormData(event.target);
+  const payload = {
+    goal: data.get('goal'),
+    steps: String(data.get('steps') || '').split('\n').map((s) => s.trim()).filter(Boolean),
+    outcome: data.get('outcome'),
+    tags: String(data.get('tags') || '').split(',').map((s) => s.trim()).filter(Boolean),
+    feedback: data.get('feedback'),
+  };
+  const res = await fetch('/api/episodes', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
+  const body = await res.json();
+  $('episode-status').textContent = res.ok
+    ? 'Recorded ' + body.episode.id + ' with ' + body.lessons.length + ' lesson(s).'
+    : 'Error: ' + (body.error || res.status);
+  if (res.ok) event.target.reset();
+  load();
+});
+
+$('search-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const q = new FormData(event.target).get('q');
+  const results = await (await fetch('/api/search?q=' + encodeURIComponent(q))).json();
+  $('results').innerHTML = results.length
+    ? results.map((r) => '<li><span class="tag">' + esc(r.type) + '</span> ' + esc(r.title) + ' <span class="muted">' + r.score + '</span></li>').join('')
+    : '<li class="muted">No matches.</li>';
+});
+
+load();
+</script>
+</body>
+</html>
