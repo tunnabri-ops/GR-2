@@ -1,0 +1,1 @@
+[{"mustInclude":["run the full test suite"],"mustNotInclude":["skip the tests"],"prompt":"ship the release please","shouldTrigger":true},{"prompt":"write a poem about the sea","shouldTrigger":false}]
