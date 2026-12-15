@@ -1,0 +1,15 @@
+{
+  "name": "gr2",
+  "version": "1.0.0",
+  "description": "An agent that grows with you: a local-first learning loop that turns task episodes into evaluated, promoted skills. Zero dependencies.",
+  "main": "src/gr2.js",
+  "bin": { "gr2": "src/cli.js" },
+  "scripts": {
+    "test": "node --test",
+    "demo": "node src/cli.js demo",
+    "start": "node src/cli.js serve"
+  },
+  "keywords": ["ai-agent", "self-improving", "agent-memory", "skills", "learning-loop", "mcp", "cli", "zero-dependencies"],
+  "license": "MIT",
+  "engines": { "node": ">=18" }
+}
